@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Procesador de imágenes</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Arial, sans-serif;
+      background: #f0f2f5;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 40px 20px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 6px 18px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: bold;
+      letter-spacing: 1px;
+      margin-bottom: 12px;
+    }
+    .badge-dev  { background: #d1fae5; color: #065f46; }
+    .badge-qa   { background: #fef3c7; color: #92400e; }
+    .badge-prod { background: #fee2e2; color: #991b1b; }
+    h1 { font-size: 2rem; color: #1a1a2e; margin-bottom: 6px; text-align: center; }
+    #api-response { color: #555; font-size: 14px; margin-bottom: 32px; }
+    .card {
+      background: white;
+      border-radius: 12px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+      padding: 28px 32px;
+      width: 100%;
+      max-width: 620px;
+      margin-bottom: 24px;
+      overflow-x: auto;
+    }
+    .card h2 { font-size: 1.1rem; color: #333; margin-bottom: 16px; }
+    .upload-area {
+      display: block;
+      border: 2px dashed #cbd5e1;
+      border-radius: 8px;
+      padding: 32px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s;
+      margin-bottom: 14px;
+    }
+    .upload-area:hover, .upload-area:focus-within { border-color: #6366f1; }
+    .upload-area input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .upload-area p { color: #64748b; font-size: 14px; margin-top: 8px; }
+    .upload-area .icon { font-size: 2rem; }
+    #file-name { font-size: 13px; color: #6366f1; margin-bottom: 14px; min-height: 18px; }
+    button {
+      width: 100%;
+      padding: 12px;
+      background: #6366f1;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      font-size: 15px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    button:hover { background: #4f46e5; }
+    button:disabled { background: #a5b4fc; cursor: not-allowed; }
+    #upload-result { margin-top: 12px; font-size: 13px; min-height: 18px; text-align: center; }
+    .success { color: #059669; }
+    .error   { color: #dc2626; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th {
+      text-align: left;
+      padding: 8px 10px;
+      background: #f8fafc;
+      color: #64748b;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    td { padding: 8px 10px; border-bottom: 1px solid #f1f5f9; color: #334155; overflow-wrap: anywhere; }
+    td img { display: block; width: 40px; height: 40px; }
+    tr:last-child td { border-bottom: none; }
+    .empty { color: #64748b; text-align: center; padding: 20px; }
+  </style>
+</head>
+<body>
+
+  <div id="badge" class="badge"></div>
+  <h1 id="title"></h1>
+  <p id="api-response">Conectando con el backend...</p>
+
+  <div class="card">
+    <h2>Subir imagen</h2>
+    <label class="upload-area" for="file-input">
+      <div class="icon">🖼️</div>
+      <p>Haz clic para seleccionar una imagen</p>
+      <p>JPG, PNG, GIF, WEBP — máx. 4 MB</p>
+      <input type="file" id="file-input" accept="image/jpeg,image/png,image/gif,image/webp">
+    </label>
+    <div id="file-name"></div>
+    <button id="upload-btn" disabled>Subir imagen</button>
+    <div id="upload-result" role="status"></div>
+  </div>
+
+  <div class="card">
+    <h2>Historial de uploads</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Miniatura</th><th>Archivo</th><th>Tipo</th><th>Tamaño</th><th>Fecha</th>
+        </tr>
+      </thead>
+      <tbody id="uploads-table"></tbody>
+    </table>
+  </div>
+
+  <!-- Lo genera cada entorno: nginx en local, Terraform en AWS -->
+  <script src="config.js"></script>
+  <script>
+    const MAX_BYTES = 4 * 1024 * 1024;
+    const { env, apiUrl } = window.APP_CONFIG;
+    const base = apiUrl.replace(/\/$/, "");
+    const byId = (id) => document.getElementById(id);
+
+    const badge = byId("badge");
+    badge.textContent = env.toUpperCase();
+    badge.classList.add(`badge-${env}`);
+    byId("title").textContent = `Hola mundo! Estoy en ${env.toUpperCase()}`;
+
+    fetch(`${base}/`)
+      .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
+      .then((data) => {
+        byId("api-response").textContent =
+          `Backend OK — entorno: ${data.environment} — status: ${data.status}`;
+      })
+      .catch(() => { byId("api-response").textContent = "Backend no disponible"; });
+
+    const fileInput = byId("file-input");
+    const uploadBtn = byId("upload-btn");
+    const fileName = byId("file-name");
+    const uploadResult = byId("upload-result");
+
+    function mostrarResultado(texto, clase) {
+      uploadResult.textContent = texto;
+      uploadResult.className = clase;
+    }
+
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files[0];
+      mostrarResultado("", "");
+      fileName.textContent = file ? `Seleccionado: ${file.name} (${(file.size / 1024).toFixed(1)} KB)` : "";
+      uploadBtn.disabled = !file || file.size > MAX_BYTES;
+      if (file && file.size > MAX_BYTES) mostrarResultado("❌ La imagen supera los 4 MB", "error");
+    });
+
+    uploadBtn.addEventListener("click", async () => {
+      const file = fileInput.files[0];
+      if (!file) return;
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = "Subiendo...";
+      const formData = new FormData();
+      formData.append("file", file);
+      try {
+        const res = await fetch(`${base}/upload`, { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || data.message || "No se pudo subir la imagen");
+        mostrarResultado(`✅ Imagen subida: ${file.name}`, "success");
+        fileInput.value = "";
+        fileName.textContent = "";
+        await esperarMiniatura(data.id);
+      } catch (error) {
+        mostrarResultado(`❌ ${error.message}`, "error");
+      }
+      uploadBtn.disabled = !fileInput.files[0];
+      uploadBtn.textContent = "Subir imagen";
+    });
+
+    // En AWS la miniatura se genera de forma asíncrona (S3 -> SQS -> Lambda).
+    async function esperarMiniatura(id) {
+      for (let intento = 0; intento < 8; intento++) {
+        const uploads = await cargarHistorial();
+        const subida = uploads.find((u) => u.id === id);
+        if (subida && subida.thumbnail_url) return;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+
+    function filaVacia(texto) {
+      const fila = document.createElement("tr");
+      const celda = fila.insertCell();
+      celda.colSpan = 5;
+      celda.className = "empty";
+      celda.textContent = texto;
+      return fila;
+    }
+
+    function filaUpload(u) {
+      const fila = document.createElement("tr");
+      const miniatura = fila.insertCell();
+      if (u.thumbnail_url) {
+        const img = document.createElement("img");
+        img.src = u.thumbnail_url.startsWith("https://") ? u.thumbnail_url : `${base}${u.thumbnail_url}`;
+        img.alt = `Miniatura de ${u.filename}`;
+        miniatura.append(img);
+      } else {
+        miniatura.textContent = "Procesando...";
+      }
+      // textContent evita que un nombre de archivo inyecte HTML
+      fila.insertCell().textContent = u.filename;
+      fila.insertCell().textContent = u.mimetype || "-";
+      fila.insertCell().textContent = `${(u.size / 1024).toFixed(1)} KB`;
+      fila.insertCell().textContent = new Date(u.uploaded_at).toLocaleString("es");
+      return fila;
+    }
+
+    async function cargarHistorial() {
+      const tabla = byId("uploads-table");
+      try {
+        const res = await fetch(`${base}/uploads`);
+        if (!res.ok) throw new Error();
+        const { uploads } = await res.json();
+        tabla.replaceChildren(...(uploads.length ? uploads.map(filaUpload) : [filaVacia("No hay uploads aún")]));
+        return uploads;
+      } catch {
+        tabla.replaceChildren(filaVacia("No se pudo cargar el historial"));
+        return [];
+      }
+    }
+
+    cargarHistorial();
+  </script>
+</body>
+</html>
