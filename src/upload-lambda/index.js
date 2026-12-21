@@ -233,6 +233,11 @@ async function subirArchivoS3(archivo) {
     parametros.ContentType = archivo.contentType;
   }
 
+  // El historial muestra el nombre original; S3 solo admite ASCII en los metadatos
+  if (archivo.filename) {
+    parametros.Metadata = { filename: encodeURIComponent(archivo.filename) };
+  }
+
   try {
     await clienteS3.send(new PutObjectCommand(parametros));
   } catch (error) {
