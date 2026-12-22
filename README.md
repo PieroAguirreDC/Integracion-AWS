@@ -1,110 +1,119 @@
-# Integracion-AWS
+# Procesador de imágenes serverless en AWS
 
-Estudiantes:
-- Aguirre Del Castillo, Piero Gadiel
-- Montero Manosalva, Fabrizio Sebastián
-- Portella Pedemonte, Joaquín Antonio
+Aplicación web que recibe una imagen y genera una **miniatura circular de 40×40 px** con fondo transparente. El mismo frontend se despliega en tres entornos aislados, **DEV, QA y PROD**, de dos formas:
 
-## Aplicación de Conventional Commits
+- **En local**, con contenedores Docker creados por Terraform.
+- **En AWS**, con una arquitectura serverless creada por Terraform.
 
-Formato: `<tipo>(<ámbito>): <descripción en imperativo>`
+## Los tres entornos
 
-Tipos: `feat`, `fix`, `docs`, `chore`, `test`.
+Cada entorno muestra dónde estás y guarda sus propias imágenes: lo que subes en DEV no aparece en QA ni en PROD.
 
-Ámbitos: `terraform`, `componente aws`, `env`, `anotacion`.
+| DEV | QA | PROD |
+|---|---|---|
+| ![Web en el entorno DEV](docs/capturas/dev.png) | ![Web en el entorno QA](docs/capturas/qa.png) | ![Web en el entorno PROD](docs/capturas/prod.png) |
 
-## Ramas:
+La versión actual conserva ese diseño y añade la miniatura al historial:
 
-| Rama | Uso |
+![Historial con la miniatura circular generada](docs/capturas/miniatura.png)
+
+## Arquitectura
+
+### AWS
+
+```mermaid
+flowchart LR
+  U[Navegador] --> CF[CloudFront + S3<br/>web]
+  U -->|POST /upload| API[API Gateway]
+  U -->|GET /uploads| API
+  API --> UP[Lambda upload]
+  API --> LI[Lambda list]
+  UP -->|uploads/| S3[(S3 imágenes)]
+  S3 --> Q[SQS]
+  Q --> CR[Lambda crop]
+  CR -->|processed/| S3
+  Q -->|3 fallos| DLQ[SQS DLQ]
+  DLQ --> AL[Alarma CloudWatch]
+  LI --> S3
+```
+
+### Local
+
+```mermaid
+flowchart LR
+  U[Navegador] --> W[nginx<br/>web]
+  W -->|/api| A[Node.js<br/>API]
+  A --> B[(PostgreSQL)]
+```
+
+| Entorno | Web | API | PostgreSQL |
+|---|---|---|---|
+| DEV | http://localhost:4001 | http://localhost:4002 | `localhost:4003` |
+| QA | http://localhost:5001 | http://localhost:5002 | `localhost:5003` |
+| PROD | http://localhost:6001 | http://localhost:6002 | `localhost:6003` |
+
+En local, la API procesa la imagen al momento y guarda la miniatura en PostgreSQL. En AWS el proceso es asíncrono, así que la miniatura tarda unos segundos en aparecer.
+
+## Tecnologías
+
+| Área | Tecnología |
 |---|---|
-| `main` | Lo desplegado en PROD |
-| `develop` | Integración, se despliega en DEV y QA |
-| `feature/<tema>` | Una tarea, sale de `develop` |
-| `fix/<tema>` | Corrección, sale de `develop` 
-## Resumen del proyecto Realizado
+| Infraestructura como código | Terraform |
+| AWS | API Gateway, Lambda, S3, SQS, CloudFront, CloudWatch, IAM |
+| Contenedores | Docker, nginx, PostgreSQL 15 |
+| Código | Node.js 20, sharp, HTML y JavaScript |
+| Pruebas | `node --test` (21 pruebas unitarias) |
 
-### Rama `feature/integracion-inicial` (Piero Aguirre)
+## Clonación
 
-Commits realizados:
+```bash
+git clone https://github.com/PieroAguirreDC/Integracion-AWS.git
+cd Integracion-AWS
+```
 
-- **`.gitignore` inicial:** excluye `.terraform/`, `*.tfstate`, `*.tfstate.backup` y archivos locales de Terraform.
-- **Bucket del state** (`tfstate-backend/`): bucket S3 `image-processor-tfstate-<ACCOUNT_ID>` con versionado, cifrado AES-256, bloqueo de acceso público y `force_destroy`; se aplica una sola vez con state local y expone `tfstate_bucket` y `account_id`.
-- **Versiones fijas** (`version.tf`): Terraform y provider `hashicorp/aws` `6.67.0` exactos, sin rangos `~>`.
-- **Provider** (`providers.tf`): región `us-east-1` configurable y etiquetas por defecto `Project`, `Environment` y `ManagedBy` en todos los recursos.
-- **Backend remoto** (`backend.tf`): backend S3 parcial (`backend "s3" {}`) para inyectar un state distinto por entorno con `-backend-config`.
-- **`.terraform.lock.hcl`:** versionado para que todo el equipo use los mismos providers.
+## Despliegue local con Docker y Terraform
 
-  
-### Rama `feature/upload-api` (Fabrizio Montero)
+**Requisitos:** Docker Desktop en ejecución, Terraform `1.14.8` y los puertos de la tabla libres. No necesita cuenta de AWS.
 
-Commits realizados:
+### 1. Inicializar
 
-- **Handler de subida** (`src/upload-lambda/`): `package.json` CommonJS con Node ≥20 y dependencias fijas (`@aws-sdk/client-s3@3.899.0`, `busboy@1.6.0`), sin librería `uuid` (usa `crypto.randomUUID()`).
-- **Parseo de peticiones:** acepta `multipart/form-data` (busboy) y JSON con imagen en base64.
-- **Validación** solo por content-type (jpg, jpeg, png, gif, webp) → `400`; límite de 6 MB → `413`.
-- **Guardado en S3:** sube el original a `uploads/{uuid}.{ext}` con el ContentType correcto y responde `201` con `{ id, key, processedKey }` (`processedKey = processed/{uuid}_circular.png`); errores de S3 → `500` con mensaje genérico.
-- **Pruebas unitarias** (`index.test.js`): 9 pruebas con `node --test` y cliente S3 simulado (sin AWS real) — multipart, JSON base64, tipos inválidos, parseo inválido, tamaño y extensión `.jpeg`.
-- **Módulo `upload_api`** (`modules/upload_api/`):
-  - Rol IAM con confianza `lambda.amazonaws.com`, política gestionada `AWSLambdaBasicExecutionRole` y política inline única con `s3:PutObject` solo sobre `uploads/*`.
-  - Log groups de la Lambda y de la API con retención configurable.
-  - Lambda (`nodejs20.x`, 256 MB, 30 s, `index.handler`) con variables `S3_BUCKET` y `UPLOAD_PREFIX`.
-  - HTTP API v2 con CORS, integración `AWS_PROXY` (payload 2.0), ruta `POST /upload`, stage `$default` con throttling y access logs en JSON, permiso de invocación y output `api_url`.
-- **`.gitignore`:** ignora `build/` y `*.zip` (sin artefactos de build en el repo).
+```bash
+cd local
+terraform init
+```
 
-### Rama `feature/crop-worker` (Joaquín Portella)
+### 2. Desplegar cada entorno
 
-Commits realizados:
+Cada entorno es un workspace de Terraform con su propia red, contenedores, volumen y contraseña de base de datos generada al azar.
 
-- **Handler de procesamiento** (`src/crop-lambda/`): `package.json` con `sharp` y `@aws-sdk/client-s3`; lee los mensajes SQS que contienen la notificación de S3 y descarga la imagen de `uploads/`.
-- **Recorte circular:** con `sharp` redimensiona a 40x40 (`fit: cover`), aplica una máscara SVG circular y genera PNG con canal alfa.
-- **Guardado en S3:** sube el resultado a `processed/{nombre}_circular.png` con `ContentType: image/png`.
-- **Fallos parciales:** devuelve `batchItemFailures` para que SQS reintente solo los mensajes que fallaron (y los envíe a la DLQ tras 3 intentos).
-- **Pruebas unitarias:** 5 pruebas con `node --test` y S3 simulado; verifican que la salida sea 40x40, con transparencia en las esquinas y opaca en el centro.
-- **Empaquetado** (`scripts/build.sh`): genera `build/upload-lambda.zip` y `build/crop-lambda.zip` con dependencias para Linux x64 (binarios de `sharp` para Lambda).
-- **Módulo `crop_worker`** (`modules/crop_worker/`):
-  - Rol IAM con confianza `lambda.amazonaws.com`, `AWSLambdaBasicExecutionRole` y política inline con `s3:GetObject` en `uploads/*`, `s3:PutObject` en `processed/*` y `sqs:ReceiveMessage`/`DeleteMessage`/`GetQueueAttributes` sobre la cola.
-  - Log group `/aws/lambda/...-crop` con retención configurable.
-  - Lambda (`nodejs20.x`, `index.handler`) con variable `S3_BUCKET`.
-  - Event Source Mapping desde SQS con lote de 5 y `ReportBatchItemFailures`.
-- **README:** sección "Cómo probar".
+```bash
+terraform workspace select -or-create dev
+terraform apply
+```
 
-### Rama `feature/infra-base` (Piero Aguirre)
+Repite los dos comandos con `qa` y `prod`. Pueden estar activos los tres a la vez.
 
-Commits realizados:
+### 3. Verificar
 
-- **Variables raíz** (`variables.tf`): `project = "image-processor"`, `env` validado (`dev`, `qa`, `prod`), `aws_region`, `log_retention_days = 14` y rutas de los zip de las Lambdas.
-- **Módulo `storage`** (`modules/storage/`): bucket `image-processor-{env}-images-{sufijo}` con `random_id`, cifrado AES-256, versionado, bloqueo de acceso público, `force_destroy` y ciclo de vida (`uploads/` 30 días, `processed/` 90 días, versiones antiguas 1 día); outputs `bucket_name` y `bucket_arn`.
-- **Módulo `queue`** (`modules/queue/`):
-  - Cola principal (visibilidad 360 s = 6 × timeout de crop, retención 1 día, long polling 20 s) y DLQ (14 días) con `maxReceiveCount = 3`.
-  - Política de la cola que permite `sqs:SendMessage` solo a `s3.amazonaws.com` desde el bucket del proyecto (`aws:SourceArn`).
-  - Notificación S3 → SQS en `s3:ObjectCreated:*` filtrada por `uploads/`.
-  - Alarma de CloudWatch cuando la DLQ tiene mensajes (sin SNS).
-- **Entornos** (`envs/`): `dev`, `qa` y `prod`, cada uno con `.tfvars` y `.backend.hcl` (state separado `image-processor/{env}/terraform.tfstate`, cifrado y `use_lockfile`).
-- **Raíz** (`main.tf`, `outputs.tf`): conecta storage → queue → upload_api → crop_worker; outputs `api_url`, `upload_url`, `bucket_name`, `queue_url` y `crop_function_name`.
-- **Correcciones de integración:**
-  - `crop_worker`: 512 MB y 60 s, permiso `sqs:ChangeMessageVisibility`, variable `PROCESSED_PREFIX`, output `function_name` y `terraform fmt`.
-  - `build.sh`: instala en carpeta limpia con `npm install --os=linux --cpu=x64` (sin depender de `package-lock.json`) y crea el zip también desde Git Bash en Windows.
-  - Terraform fijado en `1.14.8` en la raíz, los módulos y `tfstate-backend`.
-- **Despliegue y destrucción:** `apply` en dev, qa y prod (28 recursos por entorno), prueba con `curl` y PNG circular en `processed/`; luego `destroy` de los 3 entornos y del bucket del state.
+```bash
+terraform output
+docker ps --filter "name=image-processor"
+```
 
-  
+Abre la `web_url` de cada entorno, sube una imagen en DEV y comprueba que no aparece en QA.
 
-#### Validación de Terraform
-- [x] `terraform fmt -check -recursive`
-- [x] `terraform init -backend=false` en `modules/upload_api`
-- [x] `terraform validate` en `modules/upload_api`
-- [x] `node --test` en `src/upload-lambda` (9/9)
+### 4. Destruir
 
-## Despliegue
+```bash
+terraform workspace select dev
+terraform destroy
+```
 
-### Requisitos
+Repite con `qa` y `prod`. Esto elimina también las imágenes guardadas en ese entorno.
 
-- Terraform `1.14.8`
-- AWS CLI con credenciales configuradas (`aws configure`)
-- Node.js 20 o superior y npm
-- Git Bash (Windows), WSL o Linux
+## Despliegue en AWS con Terraform
 
-Todos los comandos se ejecutan desde la raíz del repositorio.
+**Requisitos:** Terraform `1.14.8`, AWS CLI con credenciales (`aws configure`), Node.js 20 o superior, y Bash (en Windows, Git Bash). Los comandos se ejecutan desde la raíz del repositorio.
 
 ### 1. Verificar la cuenta
 
@@ -112,7 +121,7 @@ Todos los comandos se ejecutan desde la raíz del repositorio.
 aws sts get-caller-identity
 ```
 
-### 2. Crear el bucket del state (una sola vez)
+### 2. Crear el bucket del estado (una sola vez)
 
 ```bash
 cd tfstate-backend
@@ -121,13 +130,13 @@ terraform apply
 cd ..
 ```
 
-Copia el `account_id` del output y reemplázalo en `envs/dev.backend.hcl`, `envs/qa.backend.hcl` y `envs/prod.backend.hcl`:
+Copia el `account_id` del output y ponlo en `envs/dev.backend.hcl`, `envs/qa.backend.hcl` y `envs/prod.backend.hcl`:
 
 ```hcl
 bucket = "image-processor-tfstate-<ACCOUNT_ID>"
 ```
 
-> El state de `tfstate-backend/` es local. No borres `tfstate-backend/terraform.tfstate`: se necesita para destruir el bucket al final.
+> No borres `tfstate-backend/terraform.tfstate`: se necesita para destruir el bucket al final.
 
 ### 3. Empaquetar las Lambdas
 
@@ -135,50 +144,30 @@ bucket = "image-processor-tfstate-<ACCOUNT_ID>"
 bash scripts/build.sh
 ```
 
-Genera `build/upload-lambda.zip` y `build/crop-lambda.zip`.
+### 4. Desplegar un entorno
 
-### 4. Desplegar cada entorno
-
-**DEV**
 ```bash
 terraform init -reconfigure -backend-config=envs/dev.backend.hcl
 terraform apply -var-file=envs/dev.tfvars
 ```
 
-**QA**
-```bash
-terraform init -reconfigure -backend-config=envs/qa.backend.hcl
-terraform apply -var-file=envs/qa.tfvars
-```
+Para QA y PROD, cambia `dev` por `qa` o `prod` en ambos comandos. Antes de escribir `yes`, comprueba que los nombres de los recursos incluyan el entorno correcto.
 
-**PROD**
-```bash
-terraform init -reconfigure -backend-config=envs/prod.backend.hcl
-terraform apply -var-file=envs/prod.tfvars
-```
-
-Antes de escribir `yes`, verifica que el plan muestre `0 to destroy` y que los nombres de los recursos incluyan el entorno (`-dev-`, `-qa-` o `-prod-`).
-
-### 5. Probar
+### 5. Verificar
 
 ```bash
-terraform output
+terraform output web_url
 curl -X POST "$(terraform output -raw upload_url)" -F "file=@imagen.jpg;type=image/jpeg"
+aws s3 ls "s3://$(terraform output -raw bucket_name)" --recursive
 ```
 
-Espera unos segundos y revisa el bucket:
-
-```bash
-aws s3 ls s3://$(terraform output -raw bucket_name) --recursive
-```
-
-Debe aparecer la imagen original en `uploads/` y el PNG circular de 40x40 en `processed/`.
+Abre la `web_url`. En el bucket deben aparecer el original en `uploads/` y la miniatura en `processed/`.
 
 > `terraform output` muestra el entorno del último `terraform init`.
 
 ### 6. Destruir
 
-Primero los entornos, en orden PROD → QA → DEV:
+Primero los entornos:
 
 ```bash
 for e in prod qa dev; do
@@ -187,13 +176,49 @@ for e in prod qa dev; do
 done
 ```
 
-Al final, el bucket del state:
+Al final, el bucket del estado:
 
 ```bash
 cd tfstate-backend
 terraform destroy
 cd ..
-aws s3 ls | grep image-processor
 ```
 
-El último comando no debe mostrar resultados.
+> La API no pide autenticación: cualquiera con la URL puede subir imágenes y ver el historial. Es un proyecto de demostración; destruye los entornos al terminar.
+
+## Pruebas
+
+En `api`, `src/upload-lambda`, `src/crop-lambda` o `src/list-lambda`:
+
+```bash
+npm install
+npm test
+```
+
+No necesitan AWS ni Docker: S3 y la base de datos están simulados.
+
+## Estructura
+
+| Ruta | Contenido |
+|---|---|
+| `web/` | Frontend, compartido por los entornos locales y AWS |
+| `api/` | API local con PostgreSQL |
+| `local/` | Terraform de los entornos en Docker |
+| `main.tf`, `modules/` | Terraform de AWS: `storage`, `queue`, `upload_api`, `crop_worker`, `history_api` y `web` |
+| `envs/` | Configuración de AWS por entorno |
+| `src/` | Código de las Lambdas |
+| `scripts/build.sh` | Empaquetado de las Lambdas |
+| `tfstate-backend/` | Bucket del estado remoto |
+
+## Equipo
+
+| Integrante | Aporte |
+|---|---|
+| Piero Gadiel Aguirre Del Castillo | Estado remoto, módulos `storage` y `queue`, configuración e integración de los entornos, web, historial y entornos locales con Docker |
+| Fabrizio Sebastián Montero Manosalva | API de subida: Lambda `upload`, módulo `upload_api` y sus pruebas |
+| Joaquín Antonio Portella Pedemonte | Procesamiento: Lambda `crop`, módulo `crop_worker`, empaquetado y pruebas |
+
+## Flujo de trabajo
+
+- **Ramas:** `main` (versión estable), `develop` (integración), `feature/<tema>` y `fix/<tema>`, que entran a `develop` por Pull Request.
+- **Commits:** [Conventional Commits](https://www.conventionalcommits.org/es/v1.0.0/), con el formato `<tipo>(<ámbito>): <descripción en imperativo>`.

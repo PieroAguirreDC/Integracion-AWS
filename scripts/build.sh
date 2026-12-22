@@ -36,6 +36,7 @@ package() { # $1 = nombre de la lambda
 
 package upload-lambda
 package crop-lambda
+package list-lambda
 
 rm -rf "$BUILD/tmp"
 echo "Build completado:"
