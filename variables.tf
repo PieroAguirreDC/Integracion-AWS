@@ -37,3 +37,9 @@ variable "crop_lambda_zip" {
   type        = string
   default     = "build/crop-lambda.zip"
 }
+
+variable "list_lambda_zip" {
+  description = "Ruta al zip de list-lambda generado por scripts/build.sh."
+  type        = string
+  default     = "build/list-lambda.zip"
+}

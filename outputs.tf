@@ -22,3 +22,8 @@ output "crop_function_name" {
   description = "Nombre de la crop-lambda (para ver sus logs)."
   value       = module.crop_worker.function_name
 }
+
+output "web_url" {
+  description = "Web del entorno (CloudFront)."
+  value       = module.web.web_url
+}

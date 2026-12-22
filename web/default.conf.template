@@ -1,0 +1,18 @@
+server {
+  listen 80;
+  root /usr/share/nginx/html;
+  client_max_body_size 5m;
+
+  location = /config.js {
+    default_type application/javascript;
+    return 200 'window.APP_CONFIG = {"env":"${APP_ENV}","apiUrl":"/api"};';
+  }
+
+  # Resuelve "api" en cada consulta: sigue funcionando si se recrea el contenedor
+  location /api/ {
+    resolver 127.0.0.11 valid=5s;
+    set $api http://api:3000;
+    rewrite ^/api/(.*)$ /$1 break;
+    proxy_pass $api;
+  }
+}
