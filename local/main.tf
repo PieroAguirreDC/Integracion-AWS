@@ -72,9 +72,13 @@ resource "docker_container" "bd" {
 
   healthcheck {
     test     = ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", local.env, "-d", "imagenes"]
-    interval = "2s"
+    interval = "30s"
     timeout  = "3s"
-    retries  = 30
+    retries  = 3
+
+    # Comprobaciones seguidas solo al arrancar: cada una lanza un proceso
+    start_period   = "60s"
+    start_interval = "2s"
   }
 
   wait         = true
@@ -107,9 +111,13 @@ resource "docker_container" "api" {
 
   healthcheck {
     test     = ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
-    interval = "2s"
+    interval = "30s"
     timeout  = "3s"
-    retries  = 30
+    retries  = 3
+
+    # Comprobaciones seguidas solo al arrancar: cada una lanza un proceso
+    start_period   = "60s"
+    start_interval = "2s"
   }
 
   wait         = true
