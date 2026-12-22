@@ -1,4 +1,4 @@
-bucket       = "image-processor-tfstate-723300665555"
+bucket       = "image-processor-tfstate-<ACCOUNT_ID>"
 key          = "image-processor/prod/terraform.tfstate"
 region       = "us-east-1"
 encrypt      = true
