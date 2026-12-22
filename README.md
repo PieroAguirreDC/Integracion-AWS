@@ -67,8 +67,8 @@ En local, la API procesa la imagen al momento y guarda la miniatura en PostgreSQ
 ## Clonación
 
 ```bash
-git clone https://github.com/PieroAguirreDC/Integracion-AWS.git
-cd Integracion-AWS
+git clone https://github.com/PieroAguirreDC/Procesador-de-imagenes-serverless-en-AWS.git
+cd Procesador-de-imagenes-serverless-en-AWS
 ```
 
 ## Despliegue local con Docker y Terraform
